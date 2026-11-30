@@ -30,7 +30,7 @@ const waLink = (fone, texto) => `https://wa.me/${soDigitos(fone)}${texto ? '?tex
 
 // ---------- estado ----------
 const E = {
-  usuario: null, perfil: null, vicinais: [], lancs: [], banners: [], interesses: [], parceiros: [], vantagens: [],
+  usuario: null, perfil: null, vicinais: [], lancs: [], banners: [], interesses: [], parceiros: [], vantagens: [], negocios: [],
   adm: { lancs: [], banners: [], sugestoes: [], perfis: [], compradores: [], lotes: [] },
   comprador: null, lotesComp: [],
   fila: [], online: navigator.onLine, visao: MODO_COMPRADOR ? 'comp' : 'prod', filtroAdm: 'todos', carregado: false,
@@ -41,13 +41,13 @@ const ehAdmin = () => !!(E.perfil && E.perfil.admin && E.perfil.senha_definida);
 
 async function salvarCache() {
   if (!E.usuario) return;
-  const { perfil, vicinais, lancs, banners, interesses, adm, parceiros, vantagens, comprador, lotesComp } = E;
-  try { await kv.set(chaveCache(), { perfil, vicinais, lancs, banners, interesses, adm, parceiros, vantagens, comprador, lotesComp, em: Date.now() }); } catch (e) {}
+  const { perfil, vicinais, lancs, banners, interesses, adm, parceiros, vantagens, negocios, comprador, lotesComp } = E;
+  try { await kv.set(chaveCache(), { perfil, vicinais, lancs, banners, interesses, adm, parceiros, vantagens, negocios, comprador, lotesComp, em: Date.now() }); } catch (e) {}
 }
 const chaveCache = () => (MODO_COMPRADOR ? 'cachec:' : 'cache:') + E.usuario.id;
 async function lerCache() {
   const c = await kv.get(chaveCache()).catch(() => null);
-  if (c) Object.assign(E, { perfil: c.perfil, vicinais: c.vicinais || [], lancs: c.lancs || [], banners: c.banners || [], interesses: c.interesses || [], adm: { ...E.adm, ...(c.adm || {}) }, parceiros: c.parceiros || [], vantagens: c.vantagens || [], comprador: c.comprador || null, lotesComp: c.lotesComp || [] });
+  if (c) Object.assign(E, { perfil: c.perfil, vicinais: c.vicinais || [], lancs: c.lancs || [], banners: c.banners || [], interesses: c.interesses || [], adm: { ...E.adm, ...(c.adm || {}) }, parceiros: c.parceiros || [], vantagens: c.vantagens || [], negocios: c.negocios || [], comprador: c.comprador || null, lotesComp: c.lotesComp || [] });
   return !!c;
 }
 
@@ -154,9 +154,9 @@ async function atualizar() {
       const perfil = await api.perfil();
       E.perfil = perfil;
       if (!perfil) { salvarCache(); return; }
-      const [vic, lancs, bans, ints, parcs, vants] = await Promise.all([api.vicinais(), api.meusLancamentos(), api.banners(), api.meusInteresses(),
-        api.parceiros().catch(() => E.parceiros), api.vantagens().catch(() => E.vantagens)]);
-      Object.assign(E, { vicinais: vic, lancs, banners: bans, interesses: ints, parceiros: parcs, vantagens: vants });
+      const [vic, lancs, bans, ints, parcs, vants, negs] = await Promise.all([api.vicinais(), api.meusLancamentos(), api.banners(), api.meusInteresses(),
+        api.parceiros().catch(() => E.parceiros), api.vantagens().catch(() => E.vantagens), api.negocios().catch(() => E.negocios)]);
+      Object.assign(E, { vicinais: vic, lancs, banners: bans, interesses: ints, parceiros: parcs, vantagens: vants, negocios: negs });
       if (ehAdmin()) {
         const [al, ab, sg, pf, cp, lt] = await Promise.all([api.todosLancamentos(), api.bannersAdmin(), api.sugestoes(), api.perfis(),
           api.compradores().catch(() => E.adm.compradores || []), api.lotesAdmin().catch(() => E.adm.lotes || [])]);
@@ -190,14 +190,16 @@ async function atualizarComprador() {
 
 // ---------- avisos (notificações) ----------
 function avisosProd() { return meusLancs().filter(l => l.prod_novo); }
+// (avisos da Rede de Negócios: negAvisosProd / negAvisosAdm)
 function avisosAdm() { return E.adm.lancs.filter(l => l.adm_novo); }
 function interessesNovos() { return E.adm.banners.reduce((s, b) => s + (b.interesses || []).filter(i => i.novo).length, 0); }
-function contarAvisos() { return E.visao === 'comp' ? lotesNovosComp().length : E.visao === 'adm' ? avisosAdm().length + interessesNovos() + lotesNovosAdm().length : avisosProd().length; }
+function contarAvisos() { return E.visao === 'comp' ? lotesNovosComp().length : E.visao === 'adm' ? avisosAdm().length + interessesNovos() + lotesNovosAdm().length + negAvisosAdm().length : avisosProd().length + negAvisosProd().length; }
 function avisosIds() {
   const ids = new Set(avisosProd().map(l => 'p' + l.id + l.mensagens.length));
   if (ehAdmin()) avisosAdm().forEach(l => ids.add('a' + l.id + (l.mensagens || []).length));
   if (ehAdmin()) lotesNovosAdm().forEach(l => ids.add('l' + l.id + (l.lote_mensagens || []).length));
   lotesNovosComp().forEach(l => ids.add('c' + l.id + (l.lote_mensagens || []).length));
+  if (!MODO_COMPRADOR) { negAvisosProd().forEach(n => ids.add('n' + n.id + n.status)); negAvisosAdm().forEach(n => ids.add('m' + n.id + n.status)); }
   return ids;
 }
 async function notificarNovos(antes) {
@@ -207,7 +209,8 @@ async function notificarNovos(antes) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const reg = await navigator.serviceWorker?.getRegistration();
   const titulo = novos.some(i => i[0] === 'a') ? 'Novo lançamento ou resposta no Rede do Boi' : novos.some(i => i[0] === 'l') ? 'Comprador perguntou ou pediu um lote'
-    : novos.some(i => i[0] === 'c') ? 'Resposta da Rede do Boi sobre o lote' : 'Nova mensagem do comprador';
+    : novos.some(i => i[0] === 'c') ? 'Resposta da Rede do Boi sobre o lote' : novos.some(i => i[0] === 'm') ? 'Novo anúncio na Rede de Negócios para aprovar'
+    : novos.some(i => i[0] === 'n') ? 'Novidade no seu anúncio da Rede de Negócios' : 'Nova mensagem do comprador';
   const corpo = 'Toque para abrir.';
   if (reg) reg.showNotification(titulo, { body: corpo, icon: 'icons/icon-192.png', badge: 'icons/icon-64.png', tag: 'rdb' });
   else new Notification(titulo, { body: corpo, icon: 'icons/icon-192.png' });
@@ -252,7 +255,7 @@ function pintar(topo) {
 }
 app.addEventListener('input', e => { if (e.target.id && e.target.type !== 'file') e.target.dataset.sujo = 1; });
 const limparDigitado = () => app.querySelectorAll('[data-sujo]').forEach(e => delete e.dataset.sujo);
-const FORMULARIOS = new Set(['lancar', 'cadastro', 'admBanner', 'admVantagem', 'admParceiro', 'login', 'senha', 'criarSenha', 'admRevForm', 'admComprador']);
+const FORMULARIOS = new Set(['negForm', 'lancar', 'cadastro', 'admBanner', 'admVantagem', 'admParceiro', 'login', 'senha', 'criarSenha', 'admRevForm', 'admComprador']);
 function barraRedeHtml() {
   const q = E.fila.filter(i => E.usuario && i.uid === E.usuario.id).length;
   if (!E.online) return `<div class="net" id="net">Sem internet. ${E.visao !== 'prod' ? 'Mostrando os dados da última conexão.' : q ? `${q} envio(s) guardado(s) no aparelho, vão sozinhos quando conectar.` : 'Você pode lançar normalmente.'}</div>`;
@@ -432,7 +435,7 @@ TELAS.inicio = () => {
     <button class="tile" data-a="meus"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20c0-3 2-5 5-5h18c3 0 5 1 6 3l4 2-1 4h-3v12M12 20v16M16 30v6M30 30v6M12 28h22"/></svg>Meus<br>lançamentos${avisosProd().length ? ' <span class="dot"></span>' : ''}</button>
     <button class="tile alt" data-a="vantagens"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M24 5l4 4 6-1 1 6 5 3-3 5 3 5-5 3-1 6-6-1-4 4-4-4-6 1-1-6-5-3 3-5-3-5 5-3 1-6 6 1z"/><path d="M18 30l12-12"/></svg>Clube de<br>Vantagens</button>
     <button class="tile alt" data-a="ofertas"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20v8h6l14 8V12l-14 8z"/><path d="M14 28l3 10h4l-2-9"/><path d="M34 18l4-3M35 24h5M34 30l4 3"/></svg>Ofertas<br>Especiais</button>
-    <button class="tile" data-a="parceiros"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18l8-6 8 3 4-2 4 2 8-3 8 6"/><path d="M20 15l-6 7c2 2 4 2 6 0l4-3 10 9"/></svg>Nossos<br>Parceiros</button>
+    <button class="tile" data-a="negocios"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="34" r="7"/><circle cx="14" cy="34" r="2"/><circle cx="37" cy="36" r="5"/><path d="M8 27V17h14l4 10h12l3 4v5h-4M21 34h11"/><path d="M12 17v-5h8l2 5M30 27v-9"/></svg>Rede de<br>Negócios${negAvisosProd().length ? ' <span class="dot"></span>' : ''}</button>
   </div>
   ${ehAdmin() ? `<div style="padding:0 20px 10px">${iconeVoltarAdm()}</div>` : ''}
   <div class="foot">Juntos pelo produtor rural!</div>`;
@@ -503,16 +506,18 @@ TELAS.avisos = () => {
   }
   if (E.visao === 'adm') {
     const ls = avisosAdm(), bs = E.adm.banners.filter(b => (b.interesses || []).some(i => i.novo)), lr = lotesNovosAdm();
+    const ng = negAvisosAdm();
     return `${topo('Avisos')}<div class="body">${botaoPermitirAvisos()}
+    ${ng.map(n => `<button class="item" data-neg="${n.id}"><h3>${n.status === 'pendente' ? 'Anúncio para aprovar na Rede de Negócios' : 'Anunciante retirou o anúncio'}</h3><div class="meta">${esc(n.nome)} · ${esc(n.titulo)} · ${fdt(n.atualizado_em || n.criado_em)}</div></button>`).join('')}
     ${lr.map(l => { const ns = msgsLote(l).filter(m => m.adm_novo), ult = ns[ns.length - 1] || {};
       return `<button class="item" data-rl="${l.id}"><h3>${ns.some(m => m.quer_comprar) ? 'Comprador quer comprar o lote' : 'Pergunta de comprador'}</h3><div class="meta">${esc(ult.autor_nome || '')} · ${lancTitulo(l)} · ${fdt(ult.criado_em)}</div>${ult.texto ? `<div class="meta">“${esc(ult.texto)}”</div>` : ''}</button>`; }).join('')}
     ${bs.map(b => `<button class="item" data-banner="${b.id}"><h3>${(b.interesses || []).filter(i => i.novo).length} novo(s) interessado(s) na campanha</h3><div class="meta">${esc(b.titulo)}</div></button>`).join('')}
     ${ls.map(l => { const ult = (l.mensagens || [])[(l.mensagens || []).length - 1]; const novo = (l.mensagens || []).filter(m => m.papel !== 'sys').length === 0 && !l.excluido_em;
       return `<button class="item" data-abrir="${l.id}"><h3>${l.excluido_em ? 'Lançamento excluído pelo produtor' : novo ? `Novo ${l.tipo === 'venda' ? 'lançamento de venda' : 'pedido de compra'}` : (ult && ult.papel === 'prod' ? 'Resposta do produtor' : 'Lançamento alterado')}</h3><div class="meta">${esc((l.perfil || {}).nome)} · ${lancTitulo(l)} · ${fdt(ult ? ult.criado_em : l.criado_em)}</div>${ult && ult.papel === 'prod' ? `<div class="meta">“${esc(ult.texto)}”</div>` : ''}</button>`; }).join('')}
-    ${!ls.length && !bs.length && !lr.length ? '<div class="empty">Nenhum aviso novo.</div>' : ''}</div>`;
+    ${!ls.length && !bs.length && !lr.length && !ng.length ? '<div class="empty">Nenhum aviso novo.</div>' : ''}</div>`;
   }
-  const ls = avisosProd();
-  return `${topo('Avisos')}<div class="body">${botaoPermitirAvisos()}${ls.length ? ls.map(l => { const ult = l.mensagens[l.mensagens.length - 1] || {};
+  const ls = avisosProd(), ng = negAvisosProd();
+  return `${topo('Avisos')}<div class="body">${botaoPermitirAvisos()}${ng.map(n => `<button class="item" data-neg="${n.id}"><h3>${n.status === 'aprovado' ? 'Seu anúncio foi publicado ✓' : n.status === 'recusado' ? 'Seu anúncio não foi aprovado' : n.status === 'retirado' ? 'Seu anúncio foi retirado pela Rede do Boi' : 'Seu anúncio voltou para aprovação'}</h3><div class="meta">Rede de Negócios · ${esc(n.titulo)}${n.motivo && n.status !== 'aprovado' ? ' · Motivo: ' + esc(n.motivo) : ''}</div></button>`).join('')}${ls.length || ng.length ? ls.map(l => { const ult = l.mensagens[l.mensagens.length - 1] || {};
     return `<button class="item" data-abrir="${l.id}"><h3>${ult.oferta ? 'Nova oferta: ' + brl(ult.oferta) + '/@' : 'Nova mensagem do comprador'}</h3><div class="meta">${lancTitulo(l)} · ${esc(ult.texto)}</div></button>`; }).join('') : '<div class="empty">Nenhum aviso novo.</div>'}</div>`;
 };
 function botaoPermitirAvisos() {
@@ -532,21 +537,23 @@ function cartaoVantagem(v, comParceiro = true) {
    ${v.ate ? `<div class="meta">Válida até <b>${new Date(v.ate + 'T12:00').toLocaleDateString('pt-BR')}</b></div>` : ''}
    ${p && p.fone ? `<a class="wa" href="${waLink(p.fone, `Olá, sou produtor da Rede do Boi e quero usar a vantagem: ${v.titulo}`)}" target="_blank" rel="noopener">Usar vantagem pelo WhatsApp</a>` : ''}</div>`;
 }
+let abaClube = 'vantagens';
 TELAS.vantagens = () => {
-  const vs = E.vantagens.filter(vantagemValida);
+  const vs = E.vantagens.filter(vantagemValida), np = E.parceiros.filter(p => p.ativo).length;
   return `${topo('Clube de Vantagens')}<div class="body">
-  ${vs.length ? `<p class="meta">Descontos exclusivos para os produtores da Rede do Boi. Mostre o app ou chame o parceiro pelo WhatsApp.</p>${vs.map(v => cartaoVantagem(v)).join('')}`
+  <div class="chips"><button class="chip" data-aclube="vantagens" aria-pressed="${abaClube === 'vantagens'}">Vantagens <small>${vs.length}</small></button><button class="chip" data-aclube="parceiros" aria-pressed="${abaClube === 'parceiros'}">Nossos Parceiros <small>${np}</small></button></div>
+  ${abaClube === 'parceiros' ? listaParceiros() : vs.length ? `<p class="meta">Descontos exclusivos para os produtores da Rede do Boi. Mostre o app ou chame o parceiro pelo WhatsApp.</p>${vs.map(v => cartaoVantagem(v)).join('')}`
     : `<div class="empty">Em breve: descontos exclusivos para os produtores da Rede do Boi em lojas e serviços parceiros da região.</div>${WA ? `<a class="wa" href="${waLink(WA, 'Olá, quero saber do Clube de Vantagens da Rede do Boi')}" target="_blank" rel="noopener">Quero saber mais</a>` : ''}`}</div>`;
 };
 TELAS.ofertas = () => `${topo('Ofertas Especiais')}<div class="body">${bannersAtivos().length ? bannersAtivos().map(b => `<div>${bannerEl(b)}</div>`).join('') : '<div class="empty">Nenhuma oferta no momento. Volte em breve.</div>'}</div>`;
-TELAS.parceiros = () => {
+TELAS.parceiros = () => `${topo('Nossos Parceiros')}<div class="body">${listaParceiros()}</div>`;
+function listaParceiros() {
   const ps = E.parceiros.filter(p => p.ativo);
-  return `${topo('Nossos Parceiros')}<div class="body">
-  ${ps.length ? ps.map(p => { const n = E.vantagens.filter(v => v.parceiro_id === p.id && vantagemValida(v)).length;
+  return `${ps.length ? ps.map(p => { const n = E.vantagens.filter(v => v.parceiro_id === p.id && vantagemValida(v)).length;
     return `<button class="item parc" data-parc="${p.id}">${imgOuIcone(p.img, p.nome)}<span class="parc-t"><h3>${esc(p.nome)}</h3>${p.categoria ? `<span class="meta">${esc(p.categoria)}${p.mun ? ' · ' + esc(p.mun) : ''}</span>` : ''}${p.oferece ? `<span class="meta">${esc(p.oferece)}</span>` : ''}${n ? `<span class="selo-desc">${n} vantagem${n > 1 ? 'ns' : ''}</span>` : ''}</span></button>`; }).join('')
     : '<div class="empty">Em breve: a lista de parceiros da região (agropecuárias, veterinários, transportadores).</div>'}
-  ${WA ? `<a class="wa" href="${waLink(WA, 'Olá, quero ser parceiro da Rede do Boi')}" target="_blank" rel="noopener">Quero ser parceiro</a>` : ''}</div>`;
-};
+  ${WA ? `<a class="wa" href="${waLink(WA, 'Olá, quero ser parceiro da Rede do Boi')}" target="_blank" rel="noopener">Quero ser parceiro</a>` : ''}`;
+}
 TELAS.parceiro = id => {
   const p = E.parceiros.find(x => x.id === id);
   if (!p) return topo('Parceiro') + '<div class="empty">Parceiro não encontrado.</div>';
@@ -558,6 +565,148 @@ TELAS.parceiro = id => {
   ${p.endereco || p.mun ? `<div class="meta">📍 ${esc([p.endereco, p.mun].filter(Boolean).join(' · '))}</div>` : ''}
   ${p.fone ? `<a class="wa" href="${waLink(p.fone, 'Olá, sou produtor da Rede do Boi.')}" target="_blank" rel="noopener">Chamar no WhatsApp</a><div class="copy">${esc(foneBonito(p.fone))}</div>` : ''}
   ${vs.length ? `<h2 class="sec">Vantagens para você</h2>${vs.map(v => cartaoVantagem(v, false)).join('')}` : ''}</div>`;
+};
+
+// =====================================================================
+// REDE DE NEGÓCIOS: anúncios de compra e venda entre os cadastrados (trator, implementos, carro...)
+// O anúncio só aparece depois que um administrador aprova. Anunciante e administrador podem retirar.
+// =====================================================================
+const NEG_CATS = ['Trator', 'Implemento agrícola', 'Carro / caminhonete', 'Moto', 'Caminhão', 'Máquina pesada', 'Ferramenta / equipamento', 'Material / insumo', 'Outros'];
+const NEG_EST = { novo: 'Novo', seminovo: 'Seminovo', usado_bom: 'Usado, em bom estado', usado_reparo: 'Usado, precisa de reparo', qualquer: 'Aceito em qualquer estado' };
+const NST = { pendente: 'Aguardando aprovação', aprovado: 'Publicado', recusado: 'Não aprovado', retirado: 'Retirado do ar' };
+const NEG_MAX_FOTOS = 4;
+const TERMO_VERSAO = '1';
+const TERMO = [
+  'A Rede do Boi é apenas um espaço para os usuários cadastrados anunciarem e negociarem entre si. A Rede do Boi não vende, não compra, não intermedeia e não garante nenhum negócio feito pelos usuários.',
+  'A Rede do Boi não se responsabiliza por nenhum tipo de negócio, pagamento, entrega, estado, origem, documentação ou qualidade dos bens anunciados, ficando isenta de qualquer responsabilidade jurídica pelos anúncios e pelas negociações entre os usuários.',
+  'Quem anuncia é o único responsável pelas informações, fotos e pelo bem anunciado, e declara que as informações são verdadeiras e que tem autorização para vender o bem (próprio ou de terceiro).',
+  'Os anúncios passam pela aprovação da Rede do Boi, que pode recusar ou retirar qualquer anúncio a qualquer momento, sem aviso prévio.',
+  'Antes de fechar negócio, confira pessoalmente o bem e os documentos. Nunca faça pagamento adiantado sem ter certeza de com quem está negociando.',
+];
+const negDe = id => E.negocios.find(n => n.id === id);
+const negMeu = n => !!(E.usuario && n.user_id === E.usuario.id);
+const negPreco = n => n.valor != null && n.valor !== '' && Number(n.valor) > 0 ? brl0(n.valor) : 'A combinar';
+const negTipo = n => `<span class="pill p-${n.tipo}">${n.tipo === 'compra' ? 'Procuro' : 'Vendo'}</span>`;
+const negSelo = n => `<span class="pill pn-${n.status}">${NST[n.status] || n.status}</span>`;
+const negFotos = n => (n.fotos || []).map(f => ({ kind: 'img', ...f }));
+const negLocal = n => String(n.endereco || '').split(',').map(x => x.trim()).filter(Boolean).slice(-1)[0] || '';
+const negAvisosProd = () => E.negocios.filter(n => negMeu(n) && n.anun_novo);
+const negAvisosAdm = () => ehAdmin() ? E.negocios.filter(n => n.adm_novo) : [];
+const negPendentes = () => E.negocios.filter(n => n.status === 'pendente');
+function enderecoPerfil(p) {
+  if (!p) return '';
+  return [p.prop, p.vic ? 'Vicinal ' + p.vic + (p.km ? ', km ' + p.km : '') : (p.km ? 'km ' + p.km : ''), p.local, p.mun].filter(Boolean).join(', ');
+}
+function negCapa(n) {
+  const f = negFotos(n)[0];
+  return f ? `<span class="lc-img"><img src="${esc(urlMidia(f))}" alt="" loading="lazy"></span>` : '';
+}
+function cartaoNeg(n, adm) {
+  const novo = adm ? n.adm_novo : (negMeu(n) && n.anun_novo);
+  const f = negFotos(n)[0];
+  return `<button class="item neg-c" data-neg="${n.id}">${f ? `<img class="thumb" src="${esc(urlMidia(f))}" alt="" loading="lazy">` : `<span class="thumb ph" aria-hidden="true">${esc((n.categoria || '?').slice(0, 1))}</span>`}
+   <span class="parc-t"><span class="row"><span>${negTipo(n)}${n.status !== 'aprovado' || adm || negMeu(n) ? ' ' + negSelo(n) : ''}</span>${novo ? '<span class="dot" title="Novidade"></span>' : ''}</span>
+   <h3>${esc(n.titulo)}</h3><span class="meta">${esc(n.categoria)} · ${esc(NEG_EST[n.estado] || '')}</span>
+   <span class="row"><span class="meta">${adm ? esc(n.nome) + ' · ' : ''}${esc(negLocal(n))} · ${fd(n.criado_em)}</span><span class="price">${negPreco(n)}</span></span></span></button>`;
+}
+
+let abaNeg = 'venda', catNeg = '', buscaNeg = '';
+TELAS.negocios = () => {
+  const pub = E.negocios.filter(n => n.status === 'aprovado'), meus = E.negocios.filter(negMeu);
+  const q = norm(buscaNeg);
+  let ls = abaNeg === 'meus' ? meus : pub.filter(n => n.tipo === abaNeg);
+  if (abaNeg !== 'meus') ls = ls.filter(n => (!catNeg || n.categoria === catNeg) && (!q || norm([n.titulo, n.descr, n.categoria, n.endereco].join(' ')).includes(q)));
+  const pend = ehAdmin() ? negPendentes().length : 0;
+  return `${topo('Rede de Negócios', true)}<div class="body">
+  <p class="meta" style="margin:0">Compra e venda de tratores, implementos, carros e o que mais precisar, entre os produtores da Rede do Boi.</p>
+  ${ehAdmin() ? `<button class="ghost" data-a="admNegocios" style="width:100%">Aprovar anúncios${pend ? ` · <b>${pend} aguardando</b>` : ''}</button>` : ''}
+  <button class="cta green" data-a="novoNegocio">+ Anunciar</button>
+  <div class="chips"><button class="chip" data-aneg="venda" aria-pressed="${abaNeg === 'venda'}">À venda <small>${pub.filter(n => n.tipo === 'venda').length}</small></button><button class="chip" data-aneg="compra" aria-pressed="${abaNeg === 'compra'}">Procuram <small>${pub.filter(n => n.tipo === 'compra').length}</small></button><button class="chip" data-aneg="meus" aria-pressed="${abaNeg === 'meus'}">Meus anúncios <small>${meus.length}</small>${negAvisosProd().length ? ' <span class="dot"></span>' : ''}</button></div>
+  ${abaNeg === 'meus' ? '' : `<div class="two"><label for="ng-busca">Buscar<input id="ng-busca" type="search" placeholder="Ex.: trator, hilux" value="${esc(buscaNeg)}"></label>
+   <label for="ng-cat">Tipo de bem<select id="ng-cat"><option value="">Todos</option>${NEG_CATS.map(c => `<option ${catNeg === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>`}
+  ${!E.carregado && !E.negocios.length ? '<div class="empty">Carregando...</div>' : ls.length ? ls.map(n => cartaoNeg(n)).join('')
+    : `<div class="empty">${abaNeg === 'meus' ? 'Você ainda não fez nenhum anúncio.' : q || catNeg ? 'Nenhum anúncio encontrado.' : abaNeg === 'compra' ? 'Ninguém está procurando nada agora.' : 'Nenhum anúncio publicado ainda. Seja o primeiro a anunciar!'}</div>`}
+  <p class="note">A Rede do Boi não se responsabiliza pelos negócios feitos entre os usuários. Confira o bem e os documentos pessoalmente antes de pagar.</p></div>`;
+};
+
+TELAS.negocio = id => {
+  const n = negDe(id);
+  if (!n) return topo('Anúncio') + '<div class="empty">Este anúncio não está mais disponível.</div>';
+  const meu = negMeu(n), adm = ehAdmin(), fotos = negFotos(n);
+  const retiradoAdm = n.status === 'retirado' && n.retirado_por === 'admin';
+  return `${topo('Anúncio')}<div class="body">
+  <div class="row"><span>${negTipo(n)} ${meu || adm ? negSelo(n) : ''}</span><span class="meta">${fd(n.criado_em)}</span></div>
+  ${fotos.length ? `<div class="media big">${fotos.map((m, i) => `<button type="button" class="m" data-vneg="${i}" aria-label="Ampliar foto ${i + 1}"><img src="${esc(urlMidia(m))}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
+  <h2 style="margin:0;font-family:var(--display);color:var(--pasto);font-size:22px">${esc(n.titulo)}</h2>
+  <div class="total"><span>${n.tipo === 'compra' ? 'Quanto quer pagar' : 'Valor'}</span><b class="price">${negPreco(n)}</b></div>
+  <dl class="kv"><dt>Tipo de bem</dt><dd>${esc(n.categoria)}</dd><dt>${n.tipo === 'compra' ? 'Estado que aceita' : 'Estado'}</dt><dd>${esc(NEG_EST[n.estado] || n.estado)}</dd>
+   ${n.tipo === 'venda' ? `<dt>De quem é</dt><dd>${n.proprio ? 'Do próprio anunciante' : 'De terceiro: ' + esc(n.dono)}</dd>` : ''}<dt>Anunciado em</dt><dd>${fd(n.criado_em)}</dd></dl>
+  <h2 class="sec">Descrição</h2><p class="descr">${esc(n.descr).replace(/\n/g, '<br>')}</p>
+  <h2 class="sec">Quem anuncia</h2>
+  <div class="item"><h3>${esc(n.nome)}</h3><div class="meta">📍 ${esc(n.endereco)}<br>📞 ${esc(foneBonito(n.fone))}${n.email ? '<br>✉️ ' + esc(n.email) : ''}</div>
+   ${meu ? '' : `<a class="wa" href="${waLink(n.fone, `Olá ${(n.nome || '').split(' ')[0]}, vi seu anúncio na Rede de Negócios da Rede do Boi: ${n.titulo}`)}" target="_blank" rel="noopener">Chamar no WhatsApp</a>
+   <a class="ghost" href="tel:+${soDigitos(n.fone)}" style="text-align:center">Ligar</a>`}</div>
+  ${meu ? `<h2 class="sec">Seu anúncio</h2>
+   ${n.status === 'pendente' ? '<p class="note">Seu anúncio está <b>aguardando a aprovação</b> da Rede do Boi. Você recebe um aviso quando ele for publicado.</p>' : ''}
+   ${n.status === 'aprovado' ? '<p class="note">Seu anúncio está <b>publicado</b> e aparece para todos os cadastrados.</p>' : ''}
+   ${n.status === 'recusado' ? `<p class="note"><b>Seu anúncio não foi aprovado.</b>${n.motivo ? ' Motivo: “' + esc(n.motivo) + '”.' : ''} Você pode alterar e enviar de novo.</p>` : ''}
+   ${n.status === 'retirado' ? `<p class="note"><b>Anúncio retirado do ar ${n.retirado_por === 'admin' ? 'pela Rede do Boi' : 'por você'}.</b>${n.motivo && retiradoAdm ? ' Motivo: “' + esc(n.motivo) + '”.' : ''}</p>` : ''}
+   <div class="btns">${retiradoAdm ? '' : `<button class="ghost" data-a="editarNegocio">Alterar anúncio</button>`}
+   ${n.status === 'pendente' || n.status === 'aprovado' ? '<button class="ghost red" data-a="retirarNegocio">Retirar do ar</button>' : ''}
+   ${n.status === 'retirado' && !retiradoAdm ? '<button class="ghost" data-a="republicarNegocio">Anunciar de novo</button>' : ''}</div>` : ''}
+  ${adm ? `<h2 class="sec">Administrador</h2>
+   <div class="item"><div class="meta">Termo de responsabilidade aceito em <b>${fdt(n.aceite_termo)}</b>.${n.aprovado_em && n.status === 'aprovado' ? ` Aprovado em ${fdt(n.aprovado_em)}.` : ''}</div>
+   <label for="ng-mot">Motivo <span class="opt">(se for recusar ou retirar; o anunciante vê)</span><textarea id="ng-mot" rows="2" placeholder="Ex.: faltou foto do bem">${esc(n.motivo || '')}</textarea></label>
+   <div class="btns">${n.status !== 'aprovado' ? `<button class="cta green" style="width:auto" data-a="aprovarNegocio">${n.status === 'retirado' ? 'Publicar de novo' : 'Aprovar e publicar'}</button>` : ''}
+   ${n.status === 'pendente' ? '<button class="ghost red" data-a="recusarNegocio">Recusar</button>' : ''}
+   ${n.status === 'aprovado' ? '<button class="ghost red" data-a="retirarNegocioAdm">Retirar do ar</button>' : ''}
+   <button class="ghost red" data-a="excluirNegocio">Excluir de vez</button></div></div>` : ''}
+  <p class="note">A Rede do Boi não se responsabiliza pelos negócios feitos entre os usuários. Confira o bem e os documentos pessoalmente antes de pagar.</p>
+  </div>`;
+};
+
+TELAS.negForm = id => {
+  const d = rascunho; if (!d) return topo('Anúncio') + '<div class="empty">Nada para editar.</div>';
+  const venda = d.tipo !== 'compra';
+  return `${topo(id ? 'Alterar anúncio' : 'Novo anúncio')}<div class="body"><form id="f-neg" novalidate>
+  <h2 class="sec">1. O que você quer fazer?</h2>
+  <div class="choice"><button type="button" data-ntipo="venda" aria-pressed="${venda}">Vender<small>Anunciar um bem</small></button><button type="button" data-ntipo="compra" aria-pressed="${!venda}">Comprar<small>Procuro um bem</small></button></div>
+  <h2 class="sec">2. ${venda ? 'O que está vendendo' : 'O que está procurando'}</h2>
+  <label for="ng-catf">Tipo de bem<select id="ng-catf" required><option value="">Escolha</option>${NEG_CATS.map(c => `<option ${d.categoria === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+  <label for="ng-tit">Título do anúncio<input id="ng-tit" required maxlength="80" value="${esc(d.titulo)}" placeholder="${venda ? 'Ex.: Trator Massey Ferguson 275, ano 2008' : 'Ex.: Procuro grade aradora 14 discos'}"></label>
+  <label for="ng-desc">Descrição<textarea id="ng-desc" rows="5" required placeholder="${venda ? 'Marca, modelo, ano, horas ou km, o que acompanha, defeitos, documentação...' : 'Marca, modelo, tamanho, ano que aceita, como quer pagar...'}">${esc(d.descr)}</textarea></label>
+  <label for="ng-est">${venda ? 'Estado do bem' : 'Estado que aceita'}<select id="ng-est" required><option value="">Escolha</option>${Object.entries(NEG_EST).filter(([k]) => venda ? k !== 'qualquer' : true).map(([k, v]) => `<option value="${k}" ${d.estado === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+  <label for="ng-val">${venda ? 'Valor (R$)' : 'Quanto quer pagar (R$)'} <span class="opt">(deixe vazio para "a combinar")</span><input id="ng-val" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(d.valor ?? '')}"></label>
+  <label>Fotos <span class="opt">(${venda ? 'pelo menos 1, ' : ''}até ${NEG_MAX_FOTOS})</span></label>
+  <div class="media" id="ng-media">${d.fotos.map((m, i) => `<div class="m"><img src="${esc(urlMidia(m))}" alt="Foto ${i + 1}"><button type="button" class="x" data-nrm="${i}" aria-label="Remover foto">×</button></div>`).join('')}
+   ${d.fotos.length < NEG_MAX_FOTOS ? `<label class="addm" for="ng-cam">📷<br>Tirar foto<input id="ng-cam" type="file" accept="image/*" capture="environment"></label>
+   <label class="addm" for="ng-file">＋<br>Da galeria<input id="ng-file" type="file" accept="image/*" multiple></label>` : ''}</div>
+  ${venda ? `<h2 class="sec">3. De quem é o bem?</h2>
+  <div class="choice"><button type="button" data-nprop="1" aria-pressed="${d.proprio}">É meu<small>Sou o dono</small></button><button type="button" data-nprop="0" aria-pressed="${!d.proprio}">De outra pessoa<small>Vendo para alguém</small></button></div>
+  ${d.proprio ? '' : `<label for="ng-dono">Nome do dono do bem<input id="ng-dono" required maxlength="80" value="${esc(d.dono)}" placeholder="Nome completo de quem é o bem"></label>`}` : ''}
+  <h2 class="sec">${venda ? '4' : '3'}. Seus dados para contato</h2>
+  <label for="ng-nome">Nome completo<input id="ng-nome" required autocomplete="name" value="${esc(d.nome)}"></label>
+  <label for="ng-fone">Telefone / WhatsApp<input id="ng-fone" type="tel" inputmode="tel" required value="${esc(d.fone ? foneBonito(d.fone) : '')}" placeholder="(97) 99999-9999"></label>
+  <label for="ng-end">Endereço<textarea id="ng-end" rows="2" required placeholder="Propriedade, vicinal, km, município">${esc(d.endereco)}</textarea></label>
+  <label for="ng-email">E-mail <span class="opt">(opcional)</span><input id="ng-email" type="email" autocomplete="email" value="${esc(d.email)}"></label>
+  <h2 class="sec">Termo de responsabilidade</h2>
+  <div class="termo">${TERMO.map(t => `<p>${esc(t)}</p>`).join('')}</div>
+  <label class="sw aceite" for="ng-aceite"><input id="ng-aceite" type="checkbox" ${d.aceite ? 'checked' : ''}> Li e aceito o termo. Entendo que a Rede do Boi não se responsabiliza pelos negócios feitos entre os usuários.</label>
+  <button class="cta green" type="submit">${ehAdmin() ? (id ? 'Salvar anúncio' : 'Publicar anúncio') : id ? 'Salvar e enviar para aprovação' : 'Enviar para aprovação'}</button>
+  ${ehAdmin() ? '' : '<p class="meta" style="text-align:center;margin:0">O anúncio aparece para todos depois que a Rede do Boi aprovar.</p>'}
+  </form></div>`;
+};
+
+// ---------- administrador: aprovação dos anúncios ----------
+let filtroNegAdm = 'pendente';
+TELAS.admNegocios = () => {
+  const cnt = s => E.negocios.filter(n => n.status === s).length;
+  const ls = E.negocios.filter(n => n.status === filtroNegAdm).sort((a, b) => (b.adm_novo - a.adm_novo) || String(b.criado_em).localeCompare(String(a.criado_em)));
+  return `${topo('Rede de Negócios', true)}<div class="body">
+  <p class="note">Os anúncios dos produtores só aparecem para todos depois que um administrador aprova. Você pode retirar qualquer anúncio a qualquer momento.</p>
+  <div class="chips">${Object.entries(NST).map(([k, v]) => `<button class="chip" data-fneg="${k}" aria-pressed="${filtroNegAdm === k}">${k === 'pendente' ? 'Para aprovar' : k === 'aprovado' ? 'Publicados' : k === 'recusado' ? 'Recusados' : 'Retirados'} <small>${cnt(k)}</small></button>`).join('')}</div>
+  ${ls.length ? ls.map(n => cartaoNeg(n, true)).join('') : `<div class="empty">${filtroNegAdm === 'pendente' ? 'Nenhum anúncio esperando aprovação.' : 'Nada neste filtro.'}</div>`}
+  <button class="ghost" data-a="negocios" style="width:100%">Ver como os produtores veem</button></div>`;
 };
 
 // ---------- administrador: vantagens e parceiros ----------
@@ -647,6 +796,7 @@ TELAS.admLista = () => {
   <button class="ghost" data-a="admCompradores">Compradores dos lotes</button>
   <button class="ghost" data-a="admBanners">Banners da tela inicial${novosInt ? ' <span class="dot"></span>' : ''}</button>
   <button class="ghost" data-a="admVic">Vicinais${sug ? ` · ${sug} nova(s) para conferir` : ''}</button>
+  <button class="ghost" data-a="admNegocios">Rede de Negócios${negPendentes().length ? ` · ${negPendentes().length} para aprovar` : ''}${negAvisosAdm().length ? ' <span class="dot"></span>' : ''}</button>
   <button class="ghost" data-a="admVantagens">Clube de Vantagens</button>
   <button class="ghost" data-a="admParceiros">Nossos Parceiros</button>
   <button class="ghost" data-a="admProdutores">Produtores e administradores</button>
@@ -1153,6 +1303,8 @@ function ligar(tela, arg) {
     const l = [...(E.visao === 'adm' ? E.adm.lancs : E.visao === 'prod' ? meusLancs() : []), ...E.adm.lotes, ...E.lotesComp].find(x => x.id === arg); if (l) abrirVisor(l.midias, +b.dataset.ver);
   });
   app.querySelectorAll('[data-camp]').forEach(b => b.onclick = () => ir('campanha', b.dataset.camp));
+  app.querySelectorAll('[data-neg]').forEach(b => b.onclick = () => abrirNegocio(b.dataset.neg));
+  app.querySelectorAll('[data-aclube]').forEach(b => b.onclick = () => { abaClube = b.dataset.aclube; pintar(true); });
   app.querySelectorAll('[data-rl]').forEach(b => b.onclick = () => abrirLoteRev(b.dataset.rl));
   app.querySelectorAll('[data-cl]').forEach(b => b.onclick = () => abrirLoteComp(b.dataset.cl));
   app.querySelectorAll('[data-ec]').forEach(b => b.onclick = () => { const c = E.adm.compradores.find(x => x.id === b.dataset.ec); rascunho = { ...c }; ir('admComprador', c.id); });
@@ -1179,6 +1331,32 @@ function abrirBanner(id) {
 }
 
 const LIGAR = {
+  negocios() {
+    app.querySelectorAll('[data-aneg]').forEach(b => b.onclick = () => { abaNeg = b.dataset.aneg; pintar(true); });
+    const c = F('ng-cat'); if (c) c.onchange = () => { catNeg = c.value; app.dataset.tela = ''; pintar(); };
+    const bs = F('ng-busca'); if (bs) bs.oninput = () => { buscaNeg = bs.value; app.dataset.tela = ''; pintar(); const x = F('ng-busca'); x.focus(); x.setSelectionRange(x.value.length, x.value.length); };
+  },
+  negocio(id) {
+    const n = negDe(id); if (!n) return;
+    app.querySelectorAll('[data-vneg]').forEach(b => b.onclick = () => abrirVisor(negFotos(n), +b.dataset.vneg));
+  },
+  admNegocios() { app.querySelectorAll('[data-fneg]').forEach(b => b.onclick = () => { filtroNegAdm = b.dataset.fneg; pintar(true); }); },
+  negForm(id) {
+    const re = () => { guardarNeg(); app.dataset.tela = ''; pintar(); };
+    app.querySelectorAll('[data-ntipo]').forEach(b => b.onclick = () => { guardarNeg(); rascunho.tipo = b.dataset.ntipo; if (rascunho.tipo === 'venda' && rascunho.estado === 'qualquer') rascunho.estado = ''; re(); });
+    app.querySelectorAll('[data-nprop]').forEach(b => b.onclick = () => { guardarNeg(); rascunho.proprio = b.dataset.nprop === '1'; re(); });
+    app.querySelectorAll('[data-nrm]').forEach(b => b.onclick = () => { guardarNeg(); rascunho.fotos.splice(+b.dataset.nrm, 1); re(); });
+    ['ng-cam', 'ng-file'].forEach(i => { const el = F(i); if (el) el.onchange = async ev => {
+      guardarNeg(); const files = [...ev.target.files]; ev.target.value = '';
+      for (const file of files) {
+        if (rascunho.fotos.length >= NEG_MAX_FOTOS) { aviso(`No máximo ${NEG_MAX_FOTOS} fotos por anúncio.`); break; }
+        if (!file.type.startsWith('image')) { aviso('Só fotos. Vídeo não entra no anúncio.'); continue; }
+        const m = await guardarMidia(file); if (m) rascunho.fotos.push(m);
+      }
+      re();
+    }; });
+    F('f-neg').onsubmit = e => { e.preventDefault(); guardarNeg(); enviarNegocio(); };
+  },
   naoComprador() {},
   compLotes() { app.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => { abaComp = b.dataset.aba; pintar(true); }); },
   compLote(id) {
@@ -1438,7 +1616,7 @@ async function acao(a, arg) {
   if (a === 'novaVantagem') { rascunho = { titulo: '', desconto: '', descr: '', parceiro_id: arg && E.parceiros.some(p => p.id === arg) ? arg : '', img: null, ate: '', ativo: true }; return ir('admVantagem', null); }
   if (a === 'trocarVisao') { E.visao = E.visao === 'adm' ? 'prod' : 'adm'; return inicio(); }
   if (a === 'sair') return caixa('Sair desta conta?', E.fila.length ? 'Ainda há envios guardados neste aparelho. Eles serão enviados quando você entrar de novo com este telefone.' : 'Para entrar de novo é só digitar o telefone.', 'Sair', async () => {
-    await api.sair(); Object.assign(E, { usuario: null, perfil: null, lancs: [], adm: { lancs: [], banners: [], sugestoes: [], perfis: [], compradores: [], lotes: [] }, comprador: null, lotesComp: [], visao: MODO_COMPRADOR ? 'comp' : 'prod', carregado: false }); inicio(); });
+    await api.sair(); Object.assign(E, { usuario: null, perfil: null, lancs: [], negocios: [], adm: { lancs: [], banners: [], sugestoes: [], perfis: [], compradores: [], lotes: [] }, comprador: null, lotesComp: [], visao: MODO_COMPRADOR ? 'comp' : 'prod', carregado: false }); inicio(); });
   if (a === 'editar') {
     const l = meusLancs().find(x => x.id === arg);
     rascunho = { ...JSON.parse(JSON.stringify(l)), editando: true, pendenteNovo: !!l.pendente }; return ir('lancar');
@@ -1494,6 +1672,33 @@ async function acao(a, arg) {
       else caixa('Outro comprador confirmou antes', 'Seu pedido ficou registrado. Se o negócio dele não fechar, a Rede do Boi entra em contato com você.', 'OK', null, true);
     });
   }
+  if (a === 'negocios' || a === 'admNegocios') return ir(a);
+  if (a === 'novoNegocio') {
+    const p = E.perfil || {};
+    rascunho = { id: novoId(), novo: true, tipo: 'venda', categoria: '', titulo: '', descr: '', estado: '', valor: '', fotos: [], proprio: true, dono: '',
+      nome: p.nome || '', fone: (E.usuario && E.usuario.fone) || p.fone || '', endereco: enderecoPerfil(p), email: p.email || '', aceite: false };
+    return ir('negForm', null);
+  }
+  if (a === 'editarNegocio') {
+    const n = negDe(arg); if (!n) return;
+    rascunho = { ...JSON.parse(JSON.stringify(n)), fotos: negFotos(n), valor: n.valor ?? '', dono: n.dono || '', email: n.email || '', novo: false, aceite: false };
+    return ir('negForm', n.id);
+  }
+  if (a === 'retirarNegocio') return caixa('Retirar este anúncio do ar?', 'Ele some para os outros produtores. Depois você pode anunciar de novo.', 'Retirar', async () => {
+    if (exigeInternet() && await tentar(() => api.situacaoNegocio(arg, 'retirado'), 'Anúncio retirado do ar.')) await atualizar(); });
+  if (a === 'republicarNegocio') {
+    if (exigeInternet() && await tentar(() => api.situacaoNegocio(arg, ehAdmin() ? 'aprovado' : 'pendente'), ehAdmin() ? 'Anúncio publicado de novo.' : 'Enviado para aprovação de novo.')) await atualizar();
+    return;
+  }
+  if (['aprovarNegocio', 'recusarNegocio', 'retirarNegocioAdm'].includes(a)) {
+    const st = { aprovarNegocio: 'aprovado', recusarNegocio: 'recusado', retirarNegocioAdm: 'retirado' }[a], mot = (F('ng-mot') || {}).value || '';
+    const fazer = async () => { if (exigeInternet() && await tentar(() => api.situacaoNegocio(arg, st, st === 'aprovado' ? null : mot.trim()),
+      st === 'aprovado' ? 'Anúncio aprovado. Já aparece para todos.' : st === 'recusado' ? 'Anúncio recusado. O anunciante recebe um aviso.' : 'Anúncio retirado do ar. O anunciante recebe um aviso.')) { limparDigitado(); await atualizar(); } };
+    if (st === 'aprovado') return fazer();
+    return caixa(st === 'recusado' ? 'Recusar este anúncio?' : 'Retirar este anúncio do ar?', mot.trim() ? 'Motivo que o anunciante vai ver: ' + mot.trim() : 'Dica: escreva o motivo no campo acima, o anunciante vê.', st === 'recusado' ? 'Recusar' : 'Retirar', fazer);
+  }
+  if (a === 'excluirNegocio') return caixa('Excluir este anúncio de vez?', 'Ele some para todos, inclusive para quem anunciou. Para só tirar do ar, use Retirar.', 'Excluir', async () => {
+    if (exigeInternet() && await tentar(() => api.excluirNegocio(arg), 'Anúncio excluído.')) { await atualizar(); voltar(); } });
   if (a === 'baixarPlanilha') return baixarPlanilha();
   if (a === 'imprimir') return window.print();
 }
@@ -1516,6 +1721,62 @@ async function enviarLanc() {
   await lerFila(); pintar(true);
   if (!navigator.onLine) caixa('Lançamento guardado no aparelho', 'Você está sem internet. Assim que conectar, ele será enviado sozinho, sem precisar repetir nada.', 'Entendi', null, true);
   else { aviso('Enviando...'); sincronizar(); }
+}
+
+// ---------- Rede de Negócios: formulário do anúncio ----------
+function guardarNeg() {
+  const d = rascunho, g = id => { const e = F(id); return e ? e.value : undefined; };
+  if (!F('f-neg')) return;
+  d.categoria = g('ng-catf'); d.titulo = g('ng-tit'); d.descr = g('ng-desc'); d.estado = g('ng-est'); d.valor = g('ng-val');
+  if (F('ng-dono')) d.dono = g('ng-dono');
+  d.nome = g('ng-nome'); d.fone = g('ng-fone'); d.endereco = g('ng-end'); d.email = g('ng-email'); d.aceite = F('ng-aceite').checked;
+}
+let enviandoNeg = false;
+async function enviarNegocio() {
+  const d = rascunho, venda = d.tipo !== 'compra', t = s => String(s ?? '').trim();
+  const valor = t(d.valor) === '' ? null : Number(String(d.valor).replace(',', '.'));
+  const fone = foneNormal(d.fone);
+  if (!d.categoria) return aviso('Escolha o tipo de bem.');
+  if (t(d.titulo).length < 3) return aviso('Escreva o título do anúncio.');
+  if (t(d.descr).length < 10) return aviso('Escreva a descrição: o que é, como está, o que acompanha.');
+  if (!d.estado) return aviso(venda ? 'Escolha o estado do bem.' : 'Escolha o estado que aceita.');
+  if (valor != null && !(valor >= 0)) return aviso('Valor inválido. Deixe vazio para "a combinar".');
+  if (venda && !d.fotos.length) return aviso('Coloque pelo menos 1 foto do bem.');
+  if (venda && !d.proprio && t(d.dono).length < 3) return aviso('Escreva o nome do dono do bem.');
+  if (t(d.nome).split(/\s+/).length < 2) return aviso('Escreva o seu nome completo (nome e sobrenome).');
+  if (!foneValido(fone)) return aviso('Digite o telefone com DDD. Ex.: (97) 99999-9999');
+  if (t(d.endereco).length < 4) return aviso('Escreva o endereço.');
+  if (t(d.email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t(d.email))) return aviso('E-mail inválido. Ele é opcional: pode deixar vazio.');
+  if (!d.aceite) return aviso('Para anunciar, marque que leu e aceita o termo de responsabilidade.');
+  if (!exigeInternet() || enviandoNeg) return;
+  enviandoNeg = true; const bt = F('f-neg').querySelector('button[type=submit]'); if (bt) { bt.disabled = true; bt.textContent = 'Enviando...'; }
+  const ok = await tentar(async () => {
+    const fotos = [];
+    for (const m of d.fotos) {
+      if (m.path || m.demo) { fotos.push(m.demo ? { id: m.id, kind: 'img', demo: m.demo } : { id: m.id, kind: 'img', path: m.path }); continue; }
+      const blob = await lerMidia(m); if (!blob) continue;
+      m.path = await api.enviarArquivo(`neg/${d.id}/${m.id}.jpg`, blob, 'image/jpeg');
+      fotos.push({ id: m.id, kind: 'img', path: m.path });
+    }
+    await api.salvarNegocio({ id: d.id, novo: d.novo, termo_versao: TERMO_VERSAO, tipo: venda ? 'venda' : 'compra', categoria: d.categoria, titulo: t(d.titulo), descr: t(d.descr), estado: d.estado, valor,
+      nome: t(d.nome), fone, endereco: t(d.endereco), email: t(d.email) || null, proprio: venda ? !!d.proprio : true, dono: venda && !d.proprio ? t(d.dono) : null, fotos });
+    for (const m of d.fotos) if (m.path) arquivos.del(m.id).catch(() => {});
+  });
+  enviandoNeg = false;
+  if (!ok) { if (bt) { bt.disabled = false; bt.textContent = 'Tentar de novo'; } return; }
+  const adm = ehAdmin(), id = d.id;
+  rascunho = null; limparDigitado(); abaNeg = 'meus';
+  await atualizar();
+  pilha = [[telaInicial()], ['negocios'], ['negocio', id]]; pintar(true);
+  caixa(adm ? 'Anúncio publicado!' : 'Anúncio enviado!', adm ? 'Ele já aparece para todos na Rede de Negócios.' : 'A Rede do Boi vai conferir e liberar o seu anúncio. Você recebe um aviso quando ele for publicado.', 'OK', null, true);
+}
+function abrirNegocio(id) {
+  const n = negDe(id);
+  if (n && navigator.onLine) {
+    if (ehAdmin() && n.adm_novo) { n.adm_novo = false; api.negocioLido(id, true).catch(() => {}); }
+    else if (negMeu(n) && n.anun_novo) { n.anun_novo = false; api.negocioLido(id, false).catch(() => {}); }
+  }
+  ir('negocio', id);
 }
 
 // ---------- fotos: reduz o tamanho para enviar rápido pelo sinal da roça ----------

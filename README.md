@@ -12,6 +12,11 @@ App do pecuarista (mercado de gado + clube de vantagens) para Apuí e Santo Ant�
   compra (o lote fica reservado para ele), pergunta ou chama no WhatsApp. Valor pago, despesas, valor vendido e lucro
   só os administradores veem; relatório por lote e por comprador.
 
+- **Rede de Negócios**: qualquer cadastrado anuncia compra ou venda de trator, implementos, carro, moto etc.
+  (até 4 fotos, nome completo, telefone, endereço, e-mail opcional, estado do bem, bem próprio ou de terceiro).
+  Para anunciar precisa aceitar o termo de responsabilidade. O anúncio só aparece depois que um administrador aprova;
+  o administrador e o anunciante podem retirar a qualquer momento. Os parceiros ficam dentro do Clube de Vantagens.
+
 ## Como é feito
 
 - `public/`: o app (PWA, HTML + JavaScript, sem etapa de build). Pode ser hospedado em qualquer site estático
@@ -23,7 +28,7 @@ App do pecuarista (mercado de gado + clube de vantagens) para Apuí e Santo Ant�
   - `sw.js`: guarda o app no aparelho para abrir sem internet.
 - `supabase/`: banco de dados (PostgreSQL no Supabase).
   - `instalar.sql`: tudo junto, para colar no SQL Editor do Supabase (gerado de `schema.sql`, `storage.sql`, das atualizações e de `seed.sql`).
-  - `atualizacao-02-parceiros.sql`, `atualizacao-03-revenda.sql`: para quem já instalou antes, rodar uma vez no SQL Editor.
+  - `atualizacao-02-parceiros.sql`, `atualizacao-03-revenda.sql`, `atualizacao-04-rede-negocios.sql`: para quem já instalou antes, rodar uma vez no SQL Editor.
   - As regras de segurança ficam no banco (RLS + gatilhos): o produtor só vê os próprios lançamentos, não muda
     status nem valor fechado; só administradores com senha veem tudo.
 
