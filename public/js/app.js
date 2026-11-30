@@ -1750,7 +1750,8 @@ async function enviarNegocio() {
   if (!d.aceite) return aviso('Para anunciar, marque que leu e aceita o termo de responsabilidade.');
   if (!exigeInternet() || enviandoNeg) return;
   enviandoNeg = true; const bt = F('f-neg').querySelector('button[type=submit]'); if (bt) { bt.disabled = true; bt.textContent = 'Enviando...'; }
-  const ok = await tentar(async () => {
+  let falha = null;
+  const ok = await (async () => { try { await (async () => {
     const fotos = [];
     for (const m of d.fotos) {
       if (m.path || m.demo) { fotos.push(m.demo ? { id: m.id, kind: 'img', demo: m.demo } : { id: m.id, kind: 'img', path: m.path }); continue; }
@@ -1761,9 +1762,15 @@ async function enviarNegocio() {
     await api.salvarNegocio({ id: d.id, novo: d.novo, termo_versao: TERMO_VERSAO, tipo: venda ? 'venda' : 'compra', categoria: d.categoria, titulo: t(d.titulo), descr: t(d.descr), estado: d.estado, valor,
       nome: t(d.nome), fone, endereco: t(d.endereco), email: t(d.email) || null, proprio: venda ? !!d.proprio : true, dono: venda && !d.proprio ? t(d.dono) : null, fotos });
     for (const m of d.fotos) if (m.path) arquivos.del(m.id).catch(() => {});
-  });
+  })(); return true; } catch (e) { console.error(e); falha = e; return false; } })();
   enviandoNeg = false;
-  if (!ok) { if (bt) { bt.disabled = false; bt.textContent = 'Tentar de novo'; } return; }
+  if (!ok) {
+    if (bt) { bt.disabled = false; bt.textContent = 'Tentar de novo'; }
+    // mostra o motivo numa caixa que fica na tela (a faixa de aviso some rápido)
+    caixa('O anúncio não foi enviado', falha instanceof SemRede ? 'Sem conexão com o servidor. Confira a internet e toque em Tentar de novo.'
+      : 'Motivo: ' + String((falha && falha.message) || falha) + '. Tire uma foto desta mensagem e mande para a Rede do Boi.', 'OK', null, true);
+    return;
+  }
   const adm = ehAdmin(), id = d.id;
   rascunho = null; limparDigitado(); abaNeg = 'meus';
   await atualizar();
