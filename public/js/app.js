@@ -639,7 +639,7 @@ TELAS.negocio = id => {
   ${fotos.length ? `<div class="media big">${fotos.map((m, i) => `<button type="button" class="m" data-vneg="${i}" aria-label="Ampliar foto ${i + 1}"><img src="${esc(urlMidia(m))}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
   <h2 style="margin:0;font-family:var(--display);color:var(--pasto);font-size:22px">${esc(n.titulo)}</h2>
   <div class="total"><span>${n.tipo === 'compra' ? 'Quanto quer pagar' : 'Valor'}</span><b class="price">${negPreco(n)}</b></div>
-  ${meu ? '' : `<a class="wa" href="${waLink(n.fone, `Olá ${(n.nome || '').split(' ')[0]}, vi seu anúncio na Rede de Negócios da Rede do Boi: ${n.titulo}`)}" target="_blank" rel="noopener">Tenho interesse: chamar ${n.tipo === 'compra' ? 'quem procura' : 'o vendedor'} no WhatsApp</a>`}
+  ${meu ? '' : `<a class="wa" href="${waLink(n.fone, `Olá ${(n.nome || '').split(' ')[0]}, vi seu anúncio na Rede de Negócios da Rede do Boi: ${n.titulo}`)}" target="_blank" rel="noopener">Tenho interesse: chamar no WhatsApp</a>`}
   <dl class="kv"><dt>Tipo de bem</dt><dd>${esc(n.categoria)}</dd><dt>${n.tipo === 'compra' ? 'Estado que aceita' : 'Estado'}</dt><dd>${esc(NEG_EST[n.estado] || n.estado)}</dd>
    ${n.tipo === 'venda' ? `<dt>De quem é</dt><dd>${n.proprio ? 'Do próprio anunciante' : 'De terceiro: ' + esc(n.dono)}</dd>` : ''}<dt>Anunciado em</dt><dd>${fd(n.criado_em)}</dd></dl>
   <h2 class="sec">Descrição</h2><p class="descr">${esc(n.descr).replace(/\n/g, '<br>')}</p>
