@@ -121,3 +121,6 @@ grant select, insert, update, delete on public.negocios to authenticated;
 do $$ begin
   begin alter publication supabase_realtime add table public.negocios; exception when others then null; end;
 end $$;
+
+-- Faz o servidor enxergar a tabela nova na hora
+notify pgrst, 'reload schema';
