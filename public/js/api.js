@@ -34,6 +34,7 @@ function checar(res) {
 }
 
 const LANC_CAMPOS = ['tipo', 'cat', 'qtd', 'peso', 'un', 'valor', 'midias'];
+const NEG_CAMPOS = ['tipo', 'categoria', 'titulo', 'descr', 'estado', 'valor', 'nome', 'fone', 'endereco', 'email', 'proprio', 'dono', 'fotos'];
 
 const faltaTabela = r => r.error && /relation|does not exist|schema cache|Could not find/i.test(r.error.message);
 // =====================================================================
@@ -176,6 +177,16 @@ function criarSupabase() {
       if (x.id) checar(await sb.from('vantagens').update(linha).eq('id', x.id)); else checar(await sb.from('vantagens').insert(linha));
     },
     async excluirVantagem(id) { checar(await sb.from('vantagens').delete().eq('id', id)); },
+    // ----- Rede de Negócios (anúncios entre os cadastrados; se a atualização 4 do banco ainda não rodou, volta vazio) -----
+    async negocios() { const r = await sb.from('negocios').select('*').order('criado_em', { ascending: false }).limit(1000); if (faltaTabela(r)) return []; return checar(r); },
+    async salvarNegocio(n) {
+      const linha = {}; NEG_CAMPOS.forEach(k => { if (k in n) linha[k] = n[k]; });
+      if (n.novo) checar(await sb.from('negocios').insert({ id: n.id, ...linha, aceite_termo: new Date().toISOString(), termo_versao: n.termo_versao || '1' }));
+      else checar(await sb.from('negocios').update(linha).eq('id', n.id));
+    },
+    async situacaoNegocio(id, status, motivo) { checar(await sb.from('negocios').update({ status, ...(motivo !== undefined ? { motivo: motivo || null } : {}) }).eq('id', id)); },
+    async negocioLido(id, adm) { checar(await sb.from('negocios').update(adm ? { adm_novo: false } : { anun_novo: false }).eq('id', id)); },
+    async excluirNegocio(id) { checar(await sb.from('negocios').delete().eq('id', id)); },
     async marcarInteressesLidos(bannerId) { checar(await sb.from('interesses').update({ novo: false }).eq('banner_id', bannerId).eq('novo', true)); },
     async adicionarVicinal(nome) { checar(await sb.from('vicinais').upsert({ nome }, { onConflict: 'nome', ignoreDuplicates: true })); },
     async removerVicinal(nome) { checar(await sb.from('vicinais').delete().eq('nome', nome)); },
@@ -192,6 +203,7 @@ function criarSupabase() {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'interesses' }, avisar)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'lotes' }, avisar)
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'lote_mensagens' }, avisar)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'negocios' }, avisar)
         .subscribe();
     },
   };
@@ -261,11 +273,23 @@ function criarDemo() {
         { id: 'v1', titulo: 'Desconto em ração e suplemento', desconto: '10%', descr: 'Mostre o app no caixa. Válido para compras acima de R$ 200.', parceiro_id: 'p1', img: null, ate: null, ativo: true, criado_em: atras(5) },
         { id: 'v2', titulo: 'Visita técnica com desconto', desconto: '15%', descr: 'Agende pelo WhatsApp e diga que é da Rede do Boi.', parceiro_id: 'p2', img: null, ate: null, ativo: true, criado_em: atras(4) },
       ],
+      negocios: [
+        { id: 'n1', user_id: 'u2', tipo: 'venda', categoria: 'Trator', titulo: 'Trator Massey Ferguson 275 (exemplo)', descr: 'Ano 2008, 4x2, revisado em outubro. Pneus traseiros novos, hidráulico funcionando. Acompanha grade niveladora.', estado: 'usado_bom', valor: 98000,
+          nome: 'Maria Souza', fone: '5597977772222', endereco: 'Vicinal São Francisco, km 7, Santo Antônio do Matupi', email: 'maria@exemplo.com', proprio: true, dono: null, fotos: [],
+          aceite_termo: atras(6), termo_versao: '1', status: 'aprovado', motivo: null, retirado_por: null, aprovado_por: 'a1', aprovado_em: atras(5), adm_novo: false, anun_novo: false, criado_em: atras(6), atualizado_em: atras(5) },
+        { id: 'n2', user_id: 'u2', tipo: 'venda', categoria: 'Carro / caminhonete', titulo: 'Toyota Hilux 2015 diesel (exemplo)', descr: 'Cabine dupla, 4x4, 180 mil km. Documento em dia. Pequeno amassado na caçamba.', estado: 'usado_bom', valor: 145000,
+          nome: 'Maria Souza', fone: '5597977772222', endereco: 'Rua Principal, 200, Santo Antônio do Matupi', email: null, proprio: false, dono: 'José Souza (irmão)', fotos: [],
+          aceite_termo: atras(1), termo_versao: '1', status: 'pendente', motivo: null, retirado_por: null, aprovado_por: null, aprovado_em: null, adm_novo: true, anun_novo: false, criado_em: atras(1, 15), atualizado_em: atras(1, 15) },
+        { id: 'n3', user_id: 'u1', tipo: 'compra', categoria: 'Implemento agrícola', titulo: 'Procuro grade aradora 14 discos (exemplo)', descr: 'Procuro grade aradora de 14 ou 16 discos, pode ser usada, desde que os discos estejam bons. Pago à vista.', estado: 'qualquer', valor: null,
+          nome: 'João da Silva', fone: '5597988881111', endereco: 'Vicinal Boa Esperança, km 14, Apuí', email: null, proprio: true, dono: null, fotos: [],
+          aceite_termo: atras(3), termo_versao: '1', status: 'aprovado', motivo: null, retirado_por: null, aprovado_por: 'a1', aprovado_em: atras(3), adm_novo: false, anun_novo: true, criado_em: atras(3), atualizado_em: atras(3) },
+      ],
       arquivos: {},
     };
   }
   let S; try { S = JSON.parse(localStorage.getItem(CH)); } catch (e) {}
   if (!S || !S.perfis) S = semente();
+  if (!S.negocios) S.negocios = semente().negocios; // demonstração antiga, de antes da Rede de Negócios
   let uid = localStorage.getItem(CHS) || null;
   const salvar = () => { try { localStorage.setItem(CH, JSON.stringify(S)); } catch (e) { console.warn('demo: sem espaço', e); } };
   const ouvintes = [];
@@ -311,7 +335,9 @@ function criarDemo() {
     async meusLancamentos() { rede(); return S.lancamentos.filter(l => l.user_id === uid && !l.excluido_em).sort((a, b) => b.criado_em.localeCompare(a.criado_em)).map(comMsgs); },
     async enviarArquivo(caminho, blob) {
       rede(); const c = uid + '/' + caminho; arquivosDemo[c] = URL.createObjectURL(blob);
-      if (blob.type.startsWith('image') && blob.size < 400000) S.arquivos[c] = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+      let img = blob;
+      if (blob.type.startsWith('image') && blob.size >= 400000) img = await miniatura(blob).catch(() => blob); // demonstração: guarda menor para caber no aparelho
+      if (img.type.startsWith('image') && img.size < 400000) S.arquivos[c] = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(img); });
       salvar(); return c;
     },
     urlArquivo(caminho) { if (!caminho) return ''; if (caminho.startsWith('demo:')) return caminho.slice(5); return arquivosDemo[caminho] || S.arquivos[caminho] || 'icons/sem-foto.svg'; },
@@ -418,6 +444,49 @@ function criarDemo() {
       if (x.id) Object.assign(S.vantagens.find(y => y.id === x.id), c); else S.vantagens.unshift({ id: novoId(), criado_em: agora(), ...c }); mudou();
     },
     async excluirVantagem(id) { rede(); S.vantagens = S.vantagens.filter(x => x.id !== id); mudou(); },
+    // ----- Rede de Negócios (demonstração: mesmas regras do banco, ver supabase/atualizacao-04-rede-negocios.sql) -----
+    async negocios() {
+      rede(); S.negocios = S.negocios || [];
+      return S.negocios.filter(n => n.status === 'aprovado' || n.user_id === uid || ehAdmin()).sort((a, b) => b.criado_em.localeCompare(a.criado_em)).map(copia);
+    },
+    async salvarNegocio(n) {
+      rede(); S.negocios = S.negocios || []; const c = {}; NEG_CAMPOS.forEach(k => { if (k in n) c[k] = n[k]; });
+      if (!eu()) throw new Error('faça o cadastro primeiro');
+      if ((c.fotos || []).length > 4) throw new Error('no máximo 4 fotos');
+      if (!c.proprio && !(c.dono || '').trim()) throw new Error('informe de quem é o bem');
+      if (n.novo) {
+        if (S.negocios.some(x => x.id === n.id)) return;
+        const adm = ehAdmin();
+        S.negocios.push({ id: n.id, user_id: uid, ...c, aceite_termo: agora(), termo_versao: n.termo_versao || '1', status: adm ? 'aprovado' : 'pendente', motivo: null, retirado_por: null,
+          aprovado_por: adm ? uid : null, aprovado_em: adm ? agora() : null, adm_novo: !adm, anun_novo: false, criado_em: agora(), atualizado_em: agora() });
+      } else {
+        const x = S.negocios.find(y => y.id === n.id); if (!x || x.user_id !== uid) throw new Error('sem permissão');
+        if (x.status === 'retirado' && x.retirado_por === 'admin') throw new Error('Este anúncio foi retirado pela Rede do Boi. Faça um novo anúncio.');
+        if (ehAdmin()) Object.assign(x, c); else Object.assign(x, c, { status: 'pendente', adm_novo: true, motivo: null, retirado_por: null, aprovado_por: null, aprovado_em: null });
+        x.atualizado_em = agora();
+      }
+      mudou();
+    },
+    async situacaoNegocio(id, status, motivo) {
+      rede(); const x = (S.negocios || []).find(y => y.id === id); if (!x) throw new Error('anúncio não existe');
+      if (ehAdmin()) {
+        if (x.status !== status) {
+          x.anun_novo = x.user_id !== uid; x.adm_novo = false;
+          if (status === 'aprovado') Object.assign(x, { aprovado_por: uid, aprovado_em: agora(), motivo: null, retirado_por: null });
+          else if (status === 'retirado') x.retirado_por = x.user_id === uid ? 'anunciante' : 'admin';
+          else if (status === 'pendente') x.retirado_por = null;
+        }
+        x.status = status; if (motivo !== undefined) x.motivo = motivo || null;
+      } else if (x.user_id === uid) {
+        if (x.status === 'retirado' && x.retirado_por === 'admin') throw new Error('Este anúncio foi retirado pela Rede do Boi. Faça um novo anúncio.');
+        if (status === 'retirado') { x.adm_novo = x.status === 'aprovado'; x.status = 'retirado'; x.retirado_por = 'anunciante'; }
+        else if (status === 'pendente') Object.assign(x, { status: 'pendente', adm_novo: true, motivo: null, retirado_por: null, aprovado_por: null, aprovado_em: null });
+        else throw new Error('sem permissão');
+      } else throw new Error('sem permissão');
+      x.atualizado_em = agora(); mudou();
+    },
+    async negocioLido(id, adm) { rede(); const x = (S.negocios || []).find(y => y.id === id); if (!x) return; if (adm && ehAdmin()) x.adm_novo = false; else if (x.user_id === uid) x.anun_novo = false; mudou(); },
+    async excluirNegocio(id) { rede(); if (!ehAdmin()) throw new Error('sem permissão'); S.negocios = (S.negocios || []).filter(x => x.id !== id); mudou(); },
     async marcarInteressesLidos(id) { rede(); S.interesses.forEach(i => { if (i.banner_id === id) i.novo = false; }); mudou(); },
     async adicionarVicinal(n) { rede(); if (!S.vicinais.includes(n)) S.vicinais.push(n); mudou(); },
     async removerVicinal(n) { rede(); S.vicinais = S.vicinais.filter(v => v !== n); mudou(); },
@@ -428,6 +497,13 @@ function criarDemo() {
     aoMudar(cb) { ouvintes.push(cb); addEventListener('storage', e => { if (e.key === CH) { try { S = JSON.parse(e.newValue); } catch (x) {} cb(); } }); },
     reiniciarDemo() { S = semente(); salvar(); },
   };
+}
+
+async function miniatura(blob, max = 900) {
+  const bmp = await createImageBitmap(blob); const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return await new Promise(r => c.toBlob(r, 'image/jpeg', .7));
 }
 
 export const api = MODO === 'supabase' ? criarSupabase() : criarDemo();

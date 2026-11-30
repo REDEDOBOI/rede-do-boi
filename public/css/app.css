@@ -299,3 +299,13 @@ tr.tot td{font-weight:700;background:#eef3ea}
 #viewer .vtop{padding-top:calc(10px + env(safe-area-inset-top,0px));padding-left:calc(14px + env(safe-area-inset-left,0px));padding-right:calc(14px + env(safe-area-inset-right,0px))}
 #viewer .vtop .vx{width:auto;height:40px;border-radius:999px;padding:0 16px;font-size:15px;font-weight:700;background:#fff;color:#0a0f0b}
 #viewer .vhint{padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+/* Rede de Negócios */
+.pn-pendente{background:var(--ouro);color:var(--terra)} .pn-aprovado{background:var(--pasto);color:#fff}
+.pn-recusado{background:#fde2df;color:var(--alerta)} .pn-retirado{background:#eee;color:#666}
+button.item.neg-c{flex-direction:row;display:flex;gap:12px;align-items:flex-start;text-align:left}
+.neg-c .thumb{width:72px;height:72px}
+.neg-c h3{margin:2px 0 0}
+.termo{max-height:190px;overflow:auto;border:1px solid var(--linha);border-radius:12px;background:#fff;padding:4px 12px;font-size:13px;line-height:1.45;color:#333}
+.termo p{margin:8px 0}
+.sw.aceite{flex-direction:row;align-items:flex-start;font-weight:600;line-height:1.4;background:#fff8e1;border:2px solid var(--ouro);border-radius:12px;padding:10px 12px}
+.sw.aceite input{margin-top:3px;width:20px;height:20px;flex:none}
